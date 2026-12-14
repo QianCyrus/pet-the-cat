@@ -84,8 +84,8 @@ export class GestureEngine {
     if (pose === 'belly') {
       for (let i = 0; i < 4; i++) {
         const [pu, pv] = STUDIO_BELLY_PAWS[i];
-        const rx = i < 2 ? 0.056 : 0.060;
-        const ry = i < 2 ? 0.075 : 0.082;
+        const rx = i < 2 ? 0.048 : 0.052;
+        const ry = i < 2 ? 0.058 : 0.065;
         if (Math.hypot((u - pu) / rx, (v - pv) / ry) < 1.0) return i;
       }
       return -1;

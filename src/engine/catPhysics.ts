@@ -58,6 +58,16 @@ export class CatPhysics {
   private hindFootAnnoyance = 0;
   private pawYankCooldown = 0;
 
+  bongoCombo = 0;
+  private lastBongoSec = 99;
+  blinkPulse = 0;
+  private blinkElapsed = 0;
+  private frontPawHoldSec = 0;
+  private tailFlickCooldown = 0;
+  private liveRollPreview = 0;
+  private wasTouching = false;
+  private touchStartZone: CatZone = 'none';
+
   breathPhase = 0;
   activeZone: CatZone = 'none';
   contactPressure = 0;
@@ -105,12 +115,19 @@ export class CatPhysics {
     hitPawIndex: number,
     stageAspect: number,
     nowMs: number,
+    rollPreview = 0,
   ): TriggerEvent[] {
     const safeDt = clamp(dt, 0.001, 0.05);
     const emitted: TriggerEvent[] = [...incomingEvents];
     this.lastTriggerAge += safeDt;
     this.blissChirpCooldown = Math.max(0, this.blissChirpCooldown - safeDt);
     this.pawYankCooldown = Math.max(0, this.pawYankCooldown - safeDt);
+    this.tailFlickCooldown = Math.max(0, this.tailFlickCooldown - safeDt);
+    this.lastBongoSec += safeDt;
+    if (this.lastBongoSec > 1.15 && this.bongoCombo > 0) {
+      this.bongoCombo = Math.max(0, this.bongoCombo - safeDt * 2.5);
+    }
+    this.liveRollPreview = lerp(this.liveRollPreview, rollPreview, 1 - Math.exp(-safeDt * 24));
 
     // 1. Handle discrete gesture events
     for (const ev of incomingEvents) {
@@ -129,10 +146,28 @@ export class CatPhysics {
         this.bellyTrapTime = 0;
         this.tailGrabbed = false;
         this.grabbedPawIndex = -1;
+      } else if (ev.type === 'flip_cancel') {
+        // Playful flop back onto current side!
+        this.flipVelocity += (this.pose === 'back' ? -1.4 : 1.4) * ev.intensity;
+        this.earTwitchL = 0.75;
       } else if (ev.type === 'rump_pat') {
-        this.rumpLiftVel += 4.8 * ev.intensity;
+        this.bongoCombo = Math.min(6, Math.floor(this.bongoCombo) + 1);
+        this.lastBongoSec = 0;
+        const comboBoost = 1 + this.bongoCombo * 0.14;
+        this.rumpLiftVel += 4.6 * ev.intensity * comboBoost;
         this.bliss = clamp(this.bliss + 0.08, 0, 1);
         this.earTwitchR = 1.0;
+        // Playful tail quiver on combo pats!
+        this.tailStretchVy += (Math.random() > 0.5 ? 1 : -1) * (0.45 + this.bongoCombo * 0.18);
+        if (Math.floor(this.bongoCombo) === 3 || Math.floor(this.bongoCombo) === 6) {
+          emitted.push({
+            type: 'bongo_combo',
+            x: ev.x,
+            y: ev.y,
+            intensity: 1.0,
+            timestamp: nowMs,
+          });
+        }
       } else if (ev.type === 'nose_boop') {
         this.noseSquish = 1.0;
         this.blinkDuration = 0.25;
@@ -162,6 +197,14 @@ export class CatPhysics {
     let stillHoldingPaw = false;
 
     const pawTable = this.pose === 'belly' ? STUDIO_BELLY_PAWS : STUDIO_BACK_PAWS;
+    const anyPressed = hands.some((h) => h.active && h.pressure > 0.12);
+    if (!anyPressed) {
+      this.wasTouching = false;
+      this.touchStartZone = 'none';
+    } else if (!this.wasTouching) {
+      this.wasTouching = true;
+      this.touchStartZone = primaryZone;
+    }
 
     for (const h of hands) {
       if (!h.active) continue;
@@ -172,8 +215,16 @@ export class CatPhysics {
         );
 
         // --- A. PAW GRAB & WIGGLE ("抓脚 / 捏小爪爪"!) ---
+        // Instant grab when touching directly onto a paw; during an active belly/back stroke, only grab if intentionally lingering!
+        const canInitiatePawGrab = this.touchStartZone === 'paws' || h.speed < 0.26;
         if (this.pawYankCooldown <= 0 && !this.tailGrabbed) {
-          if (this.grabbedPawIndex < 0 && primaryZone === 'paws' && hitPawIndex >= 0 && h.pressure > 0.4) {
+          if (
+            this.grabbedPawIndex < 0 &&
+            primaryZone === 'paws' &&
+            hitPawIndex >= 0 &&
+            h.pressure > 0.4 &&
+            canInitiatePawGrab
+          ) {
             this.grabbedPawIndex = hitPawIndex;
             this.pawGrabStartU = uv.u;
             this.pawGrabStartV = uv.v;
@@ -201,9 +252,15 @@ export class CatPhysics {
               this.pawVels[b + 1] = 0;
 
               if (pIdx < 2) {
-                // Holding a FRONT paw = affectionate paw-hold, gentle purr & slow blink!
-                this.bliss = clamp(this.bliss + safeDt * 0.18, 0, 1);
+                // Holding a FRONT paw = affectionate paw-hold, gentle inward squeeze after 0.5s & slow blink!
+                this.frontPawHoldSec += safeDt;
+                this.bliss = clamp(this.bliss + safeDt * 0.22, 0, 1);
                 this.earTwitchL = Math.max(this.earTwitchL, 0.35 * h.speed);
+                if (this.frontPawHoldSec > 0.55) {
+                  // Subtle affectionate paw curl inward toward your palm!
+                  this.pawOffsets[b] += (0.014 - this.pawOffsets[b]) * safeDt * 3.0;
+                  this.chinEcstasy = clamp(this.chinEcstasy + safeDt * 0.45, 0, 0.72);
+                }
               } else {
                 // Holding/pulling a HIND bunny foot = ticklish! Pull too long/far -> playful YANK!
                 const pullMag = Math.hypot(pullU, pullV);
@@ -234,8 +291,21 @@ export class CatPhysics {
           }
         }
 
-        // --- B. TAIL GRAB, BEND & PULL ("抓尾巴 / 捋尾巴"!) ---
-        if (this.grabbedPawIndex < 0 && (primaryZone === 'tail' || this.tailGrabbed) && h.pressure > 0.35) {
+        // --- B. TAIL-TIP TICKLE FLICK vs TAIL GRAB & PULL ---
+        if (
+          this.grabbedPawIndex < 0 &&
+          !this.tailGrabbed &&
+          primaryZone === 'tail' &&
+          uv.u > 0.82 &&
+          h.speed > 0.75 &&
+          this.tailFlickCooldown <= 0
+        ) {
+          // Quick brush across the very tip of the tail -> sassy tail flick!
+          this.tailFlickCooldown = 0.75;
+          this.tailStretchVy += (h.vy >= 0 ? -1 : 1) * 1.95;
+          this.earTwitchR = 0.9;
+          emitted.push({ type: 'tail_flick', x: h.x, y: h.y, intensity: 0.85, timestamp: nowMs });
+        } else if (this.grabbedPawIndex < 0 && (primaryZone === 'tail' || this.tailGrabbed) && h.pressure > 0.35) {
           if (!this.tailGrabbed && uv.u > 0.68) {
             this.tailGrabbed = true;
             this.tailGrabAnchorU = clamp(uv.u, 0.71, 0.92);
@@ -272,6 +342,7 @@ export class CatPhysics {
 
     if (!stillHoldingPaw) {
       this.grabbedPawIndex = -1;
+      this.frontPawHoldSec = 0;
       this.hindFootAnnoyance = Math.max(0, this.hindFootAnnoyance - safeDt * 1.5);
     }
 
@@ -439,15 +510,18 @@ export class CatPhysics {
       this.gazeY = lerp(this.gazeY, leadHand.y, 1 - Math.exp(-safeDt * 11));
     }
 
+    // Active Head-Nuzzle ("顶手蹭蹭"): cat actively leans her head & chin INTO your fingers!
     const targetHeadTilt =
       inContact && (primaryZone === 'head' || primaryZone === 'chin' || primaryZone === 'ears')
-        ? clamp((contactHand!.y - 0.51) * 2.4, -0.55, 0.55)
+        ? clamp((contactHand!.y - 0.50) * 3.1, -0.78, 0.78)
         : Math.sin(this.breathPhase * 0.35) * 0.05;
-    this.headTilt = lerp(this.headTilt, targetHeadTilt, 1 - Math.exp(-safeDt * 7.5));
+    this.headTilt = lerp(this.headTilt, targetHeadTilt, 1 - Math.exp(-safeDt * 8.5));
 
     const targetHeadLift =
-      this.chinEcstasy * 0.85 + (inContact && primaryZone === 'head' ? -0.35 * maxPressure : 0);
-    this.headLift = lerp(this.headLift, targetHeadLift, 1 - Math.exp(-safeDt * 7.0));
+      this.chinEcstasy * 1.15 +
+      (inContact && primaryZone === 'chin' ? 0.55 * maxPressure : 0) +
+      (inContact && primaryZone === 'head' ? -0.42 * maxPressure : 0);
+    this.headLift = lerp(this.headLift, targetHeadLift, 1 - Math.exp(-safeDt * 8.0));
 
     const targetEarFlat =
       this.bellyTrapTime > 0
@@ -468,10 +542,21 @@ export class CatPhysics {
 
     this.blinkTimer -= safeDt;
     if (this.blinkTimer <= 0) {
-      this.blinkTimer = 2.5 + Math.random() * 3.8;
-      this.blinkDuration = this.bliss > 0.55 ? 0.42 : 0.16;
+      this.blinkTimer = this.bliss > 0.5 ? 2.2 + Math.random() * 2.6 : 2.8 + Math.random() * 3.6;
+      this.blinkDuration = this.bliss > 0.5 ? 0.46 : 0.24;
+      this.blinkElapsed = 0;
     }
-    if (this.blinkDuration > 0) this.blinkDuration = Math.max(0, this.blinkDuration - safeDt);
+    if (this.blinkDuration > 0) {
+      this.blinkElapsed += safeDt;
+      const bt = clamp(this.blinkElapsed / this.blinkDuration, 0, 1);
+      this.blinkPulse = Math.sin(bt * Math.PI);
+      if (this.blinkElapsed >= this.blinkDuration) {
+        this.blinkDuration = 0;
+        this.blinkPulse = 0;
+      }
+    } else {
+      this.blinkPulse = 0;
+    }
 
     const blissSquint =
       this.bellyTrapTime > 0
@@ -491,9 +576,11 @@ export class CatPhysics {
   }
 
   snapshot(): CatStateSnapshot {
+    const previewSign = this.pose === 'back' ? 1 : -1;
+    const effectiveFlip = clamp(this.flipProgress + previewSign * this.liveRollPreview, -0.06, 1.06);
     return {
       pose: this.pose,
-      flipProgress: this.flipProgress,
+      flipProgress: effectiveFlip,
       flipVelocity: this.flipVelocity,
       bliss: this.bliss,
       purrLevel: this.purrLevel,
@@ -521,6 +608,8 @@ export class CatPhysics {
       activeZone: this.activeZone,
       contactPressure: this.contactPressure,
       contactSpeed: this.contactSpeed,
+      bongoCombo: this.bongoCombo,
+      blinkPulse: this.blinkPulse,
       sizeScale: this.sizeScale,
       chonkScale: this.chonkScale,
       lastTriggerLabel: this.lastTriggerLabel,

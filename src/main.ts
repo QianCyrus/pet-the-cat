@@ -102,6 +102,9 @@ function main(): void {
       showToast('翻回趴趴啦~');
     } else if (ev.type === 'rump_pat') {
       haptic(14);
+    } else if (ev.type === 'bongo_combo') {
+      haptic([16, 22, 18]);
+      showToast('拍爽啦！屁股翘上天 ↑');
     } else if (ev.type === 'nose_boop') {
       haptic([10, 22, 10]);
       showToast('Boop! 🐽');
@@ -117,6 +120,8 @@ function main(): void {
     } else if (ev.type === 'tail_pull') {
       haptic(12);
       showToast('抓住小尾巴啦~');
+    } else if (ev.type === 'tail_flick') {
+      haptic(10);
     } else if (ev.type === 'wake_trill') {
       showToast('Brrrp~');
     }
@@ -187,7 +192,7 @@ function main(): void {
 
   const endPointer = (e: PointerEvent) => {
     const pt = toStageNorm(e.clientX, e.clientY);
-    controller.onPointerUp(e.pointerId, e.pointerType, pt.x, pt.y);
+    controller.onPointerUp(e.pointerId, e.pointerType, pt.x, pt.y, physics.pose);
   };
 
   stage.addEventListener('pointerup', endPointer);
@@ -283,6 +288,9 @@ function main(): void {
   // === MAIN 60–120Hz RENDER & PHYSICS LOOP ===
   let lastFrameMs = performance.now();
 
+  // Gentle rhythmic purr haptic thrum on Android phones when resting hand on a deeply purring cat!
+  let purrHapticAcc = 0;
+
   function tick(nowMs: number): void {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
@@ -309,6 +317,7 @@ function main(): void {
       hitPawIndex,
       stageAspect,
       nowMs,
+      controller.rollPreview,
     );
     for (const ev of emittedEvents) {
       handleTriggerFeedback(ev);
@@ -321,6 +330,12 @@ function main(): void {
 
     const snap = physics.snapshot();
     const maxScritch = hands.reduce((acc, h) => Math.max(acc, h.scritchEnergy), 0);
+
+    purrHapticAcc += dt;
+    if (snap.contactPressure > 0.4 && snap.purrLevel > 0.65 && purrHapticAcc > 1.35) {
+      purrHapticAcc = 0;
+      haptic(8);
+    }
 
     // Always render our photorealistic full-sleeve hand (on phones touchLift keeps fingertips visible above thumb!)
     audio.update(snap, maxScritch);

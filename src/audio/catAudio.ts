@@ -299,11 +299,20 @@ export class CatAudioEngine {
       case 'bliss_chirp':
         this.playTrill(410, 650, 0.20, 0.17);
         break;
+      case 'flip_cancel':
+        this.playSoftChirp(420, 490, 0.09);
+        break;
       case 'rump_pat':
         this.playBongoPat(ev.intensity);
-        if (Math.random() < 0.32) {
+        if (Math.random() < 0.25) {
           this.playTrill(340, 520, 0.16, 0.13);
         }
+        break;
+      case 'bongo_combo':
+        this.playTrill(390, 710, 0.24, 0.21);
+        break;
+      case 'tail_flick':
+        this.playSoftChirp(520, 430, 0.08);
         break;
       case 'nose_boop':
         this.playNoseBoop();

@@ -61,6 +61,8 @@ uniform vec2 uTailStretch;
 uniform vec4 uPawFront; // (dx0, dy0, dx1, dy1) for front paws
 uniform vec4 uPawHind;  // (dx2, dy2, dx3, dy3) for hind paws
 uniform float uBreathPhase;
+uniform float uBlinkPulse;
+uniform vec2 uGazePhoto; // hand/gaze target in photo UV space
 uniform float uSizeScale;
 uniform float uChonkScale;
 
@@ -185,9 +187,22 @@ vec2 warpAnatomicalBelly(vec2 uv) {
   p -= dBelly * breath * exp(-dot(dBelly / vec2(0.23, 0.22), dBelly / vec2(0.23, 0.22)));
 
   vec2 headC = vec2(0.235, 0.49);
-  float wHead = exp(-dot((p - headC) / vec2(0.14, 0.18), (p - headC) / vec2(0.14, 0.18)));
-  p = mix(p, rotAround(p, headC, -uHeadTilt * 0.18), wHead);
-  p.x -= uChinEcstasy * 0.013 * wHead;
+  float wHead = exp(-dot((p - headC) / vec2(0.145, 0.185), (p - headC) / vec2(0.145, 0.185)));
+  p = mix(p, rotAround(p, headC, -uHeadTilt * 0.20), wHead);
+  p.x -= (uChinEcstasy * 0.015 + uHeadLift * 0.012) * wHead;
+
+  // Living Real-Photo Eye Gaze Tracking: subtly shift iris/pupils toward your hand!
+  if (uBellyTrap < 0.05) {
+    vec2 eye1 = vec2(0.232, 0.458);
+    vec2 eye2 = vec2(0.206, 0.542);
+    float wE1 = smoothstep(0.022, 0.005, length(p - eye1));
+    float wE2 = smoothstep(0.022, 0.005, length(p - eye2));
+    float wIris = max(wE1, wE2);
+    if (wIris > 0.005) {
+      vec2 gazeDir = clamp((uGazePhoto - vec2(0.23, 0.50)) * 0.022, vec2(-0.0046), vec2(0.0046));
+      p -= gazeDir * wIris;
+    }
+  }
 
   // Boopable pink nose squish
   vec2 dNose = p - vec2(0.246, 0.524);
@@ -317,16 +332,21 @@ vec3 shadeRealFur(
   float midCrest = hasFibre > 0.5 ? (texture(fibreTex, clamp(midUv, vec2(0.002), vec2(0.998))).r * 2.0 - 1.0) : crest;
   float tipCrest = hasFibre > 0.5 ? (texture(fibreTex, clamp(tipUv, vec2(0.002), vec2(0.998))).r * 2.0 - 1.0) : crest;
 
-  // Blend pixel-locked blissful/playful expressions cleanly into belly view
+  // Blend pixel-locked blissful/playful expressions + autonomous living slow-blinks!
   if (isStudio > 0.5 && isBelly > 0.5) {
     if (uHasBlissTex > 0.5) {
       float blissBlend = smoothstep(0.42, 0.84, uBliss) * (1.0 - smoothstep(0.0, 0.28, uBellyTrap));
       blissBlend = max(blissBlend, uChinEcstasy * 0.92);
-      if (blissBlend > 0.01) {
+      // Local eye-region mask for autonomous natural slow blinks even when resting!
+      float eyeSocket1 = smoothstep(0.048, 0.018, length(uvBase - vec2(0.232, 0.458)));
+      float eyeSocket2 = smoothstep(0.048, 0.018, length(uvBase - vec2(0.206, 0.542)));
+      float localBlink = uBlinkPulse * max(eyeSocket1, eyeSocket2) * (1.0 - smoothstep(0.0, 0.25, uBellyTrap));
+      float totalClosed = max(blissBlend, localBlink);
+      if (totalClosed > 0.01) {
         vec3 bCol = sampleStudioExtended(uTexBellyBliss, midUv);
-        rootCol = mix(rootCol, bCol, blissBlend);
-        midCol = mix(midCol, bCol, blissBlend);
-        tipCol = mix(tipCol, bCol, blissBlend);
+        rootCol = mix(rootCol, bCol, totalClosed);
+        midCol = mix(midCol, bCol, totalClosed);
+        tipCol = mix(tipCol, bCol, totalClosed);
       }
     }
     if (uHasTrapTex > 0.5 && uBellyTrap > 0.02) {
@@ -343,9 +363,18 @@ vec3 shadeRealFur(
   float activity = clamp(lift * 1.15 + length(partVec) * 0.52, 0.0, 1.0) * pile;
 
   // Deep parted furrow shadow + warm plush undercoat base
+  // On bright white belly fur (luma > 0.62), subsurface light scatters warm cream-champagne & rosy skin warmth (never cool ash-grey!)
   float valley = smoothstep(0.18, -0.78, crest);
-  vec3 undercoat = min(vec3(1.0), rootCol * 1.14 + vec3(0.04, 0.032, 0.024));
-  vec3 deepBase = mix(rootCol, undercoat, activity * 0.38) * (1.0 - activity * (0.14 + 0.24 * valley));
+  float baseLuma = dot(rootCol, vec3(0.299, 0.587, 0.114));
+  float whiteFurMask = smoothstep(0.62, 0.88, baseLuma);
+  vec3 undercoat = min(vec3(1.0), rootCol * 1.12 + vec3(0.04, 0.032, 0.024));
+  vec3 bellySkinWarmth = mix(undercoat, vec3(0.97, 0.88, 0.84), isBelly * whiteFurMask * smoothstep(0.22, 0.85, lift) * 0.42);
+  vec3 valleyShade = mix(
+    vec3(1.0 - activity * (0.15 + 0.26 * valley)),
+    vec3(1.0) - activity * (0.09 + 0.21 * valley) * vec3(0.62, 0.84, 1.06),
+    whiteFurMask
+  );
+  vec3 deepBase = mix(rootCol, bellySkinWarmth, activity * 0.44) * valleyShade;
 
   // Composite Layer 1 (mid locks) over deep roots using photographic strand mask
   float midCover = mix(1.0, smoothstep(-0.48, 0.32, midCrest), activity * 0.88);
@@ -377,9 +406,10 @@ vec3 shadeRealFur(
   float pU = texture(uFurState, clamp(uvClamp - vec2(0.0, 0.018), 0.0, 1.0)).a;
   vec2 pGrad = vec2(pR - pL, pD - pU);
   // Top-left light hits the puffed-up fur cushion slope facing (-0.6, -0.8)!
-  float cushionSlope = dot(pGrad, vec2(0.62, 0.78));
+  float cushionSlope = max(-0.22, dot(pGrad, vec2(0.62, 0.78)));
   float cushionRing = clamp((0.25 * (pR + pL + pD + pU) - press * 0.85) * 2.4, 0.0, 1.0);
-  col *= (1.0 - press * pile * 0.17 + cushionSlope * pile * 0.38);
+  vec3 pressTint = mix(vec3(0.16), vec3(0.08, 0.12, 0.16), whiteFurMask);
+  col *= (vec3(1.0) - press * pile * pressTint + vec3(cushionSlope * pile * 0.34));
   col += (col * 0.35 + vec3(0.06, 0.055, 0.048)) * cushionRing * pile * 0.45;
 
   return col;
@@ -496,6 +526,8 @@ uniform vec2 uTailStretch;
 uniform vec4 uPawFront; // (dx0, dy0, dx1, dy1) for front paws
 uniform vec4 uPawHind;  // (dx2, dy2, dx3, dy3) for hind paws
 uniform float uBreathPhase;
+uniform float uBlinkPulse;
+uniform vec2 uGazePhoto; // hand/gaze target in photo UV space
 uniform float uSizeScale;
 uniform float uChonkScale;
 uniform vec2 uHandPos;
@@ -880,7 +912,7 @@ export class CatWebGLRenderer {
       'uFlip', 'uBliss', 'uPurr', 'uBellyTrap', 'uKnead', 'uChinEcstasy',
       'uRumpLift', 'uNoseSquish', 'uHeadTilt', 'uHeadLift', 'uEarFlat',
       'uEarTwitch', 'uTailStretch', 'uPawFront', 'uPawHind',
-      'uBreathPhase', 'uSizeScale', 'uChonkScale',
+      'uBreathPhase', 'uBlinkPulse', 'uGazePhoto', 'uSizeScale', 'uChonkScale',
     ]) {
       this.photoU[name] = gl.getUniformLocation(this.photoProg, name);
     }
@@ -1011,15 +1043,16 @@ export class CatWebGLRenderer {
     const velScaleY = isProcedural ? 1 : (texAspect / stageAspect) / (sc * zoom);
     const velScaleX = isProcedural ? 1 : 1 / (sc * zoom);
 
-    // Exact normalized offsets of the 4 fingers + thumb relative to hand-pet.png anchor (0.44, 0.30)
-    const handH = stageAspect < 1.0 ? 0.44 : 0.60;
-    const handW = handH / Math.max(stageAspect, 0.55);
+    // Exact normalized offsets of the 4 fingers + thumb relative to 2:3 hand-pet.png anchor (0.44, 0.20)
+    const baseSpan = stageAspect < 1.0 ? 0.43 : 0.58;
+    const handW = baseSpan / Math.max(stageAspect, 0.55);
+    const handH = baseSpan * 1.5;
     const fingerLocalOffsets: [number, number][] = [
-      [-0.14, 0.10],  // Thumb
-      [-0.11, -0.10], // Index
-      [-0.03, -0.15], // Middle
-      [0.06, -0.13],  // Ring
-      [0.17, -0.05],  // Pinky
+      [-0.14, 0.068],  // Thumb
+      [-0.11, -0.068], // Index
+      [-0.03, -0.102], // Middle
+      [0.06, -0.088],  // Ring
+      [0.17, -0.034],  // Pinky
     ];
 
     for (const h of hands) {
@@ -1209,6 +1242,18 @@ export class CatWebGLRenderer {
       gl.uniform4f(this.photoU.uPawFront, po[0], po[1], po[2], po[3]);
       gl.uniform4f(this.photoU.uPawHind, po[4], po[5], po[6], po[7]);
       gl.uniform1f(this.photoU.uBreathPhase, state.breathPhase);
+      gl.uniform1f(this.photoU.uBlinkPulse, state.blinkPulse);
+      const gazeUv = this.stageToPhoto(
+        state.gazeX,
+        state.gazeY,
+        stageAspect,
+        bellyA.aspect,
+        isReal,
+        true,
+        state.sizeScale,
+        state.chonkScale,
+      );
+      gl.uniform2f(this.photoU.uGazePhoto, gazeUv.u, gazeUv.v);
       gl.uniform1f(this.photoU.uSizeScale, state.sizeScale);
       gl.uniform1f(this.photoU.uChonkScale, state.chonkScale);
 
@@ -1291,6 +1336,8 @@ export class CatWebGLRenderer {
         mobileZoom,
         centerU,
         timeSec,
+        state.purrLevel,
+        state.breathPhase,
       );
     }
   }

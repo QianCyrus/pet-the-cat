@@ -18,14 +18,17 @@ export type HandGesture = 'open' | 'scritch' | 'pinch' | 'point' | 'fist';
 export type TriggerEventType =
   | 'flip_to_belly'
   | 'flip_to_back'
+  | 'flip_cancel'
   | 'chin_scritch'
   | 'rump_pat'
+  | 'bongo_combo'
   | 'belly_trap'
   | 'belly_calm'
   | 'nose_boop'
   | 'paw_grab'
   | 'paw_yank'
   | 'tail_pull'
+  | 'tail_flick'
   | 'tail_release'
   | 'wake_trill'
   | 'bliss_chirp';
@@ -210,6 +213,10 @@ export interface CatStateSnapshot {
   contactPressure: number;
   /** Current contact speed */
   contactSpeed: number;
+  /** Bongo-pat combo count (0..6) for progressive elevator-butt & happy trills */
+  bongoCombo: number;
+  /** Instantaneous slow-blink eyelid pulse [0..1] for living eye blinks even before full bliss */
+  blinkPulse: number;
   /** Body size & chonkiness */
   sizeScale: number;
   chonkScale: number;

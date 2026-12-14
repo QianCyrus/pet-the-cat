@@ -91,18 +91,24 @@ export class TouchAndTrackpadController {
   private retractTimer = 0;
 
   private flipHandTimer = 0;
+  /** Live interactive vertical drag-to-roll preview [-0.46 .. +0.46] */
+  private liveRollPreview = 0;
   private wheelAccumY = 0;
   private wheelLastMs = 0;
   private queuedEvents: TriggerEvent[] = [];
+
+  get rollPreview(): number {
+    return this.liveRollPreview;
+  }
 
   get isTouchMode(): boolean {
     return this.lastTouchType === 'touch';
   }
 
-  /** Offset touch contact slightly above thumb on phones so virtual fingertips stay unobstructed */
+  /** Offset touch contact subtly (~10px) above thumb pad on phones so virtual fingertips stay visible while hitting the exact spot you touch! */
   private applyTouchLift(x: number, y: number, pointerType: string): { x: number; y: number } {
     if (pointerType !== 'touch') return { x, y };
-    const lift = 0.048 * clamp((y - 0.12) / 0.35, 0.15, 1.0);
+    const lift = 0.012 * clamp((y - 0.12) / 0.35, 0.15, 1.0);
     return { x, y: clamp(y - lift, 0.04, 0.96) };
   }
 
@@ -219,13 +225,23 @@ export class TouchAndTrackpadController {
       // Do NOT trigger a flip swipe when intentionally holding/pulling a paw or the tail!
       const isLimbHold = slot.startZone === 'tail' || slot.startZone === 'paws' || slot.hand.gripAmount > 0.35;
       const elapsed = now - slot.startMs;
-      const canFlip = !slot.swipedFlip && !isLimbHold && now - this.lastFlipMs > 720;
-      const verticalDominant = Math.abs(dy) > Math.abs(dx) * 1.52;
-      const enoughTravel = Math.abs(dy) > (pointerType === 'touch' ? 0.145 : 0.175);
-      const fastEnough = elapsed < 420 && Math.abs(slot.hand.vy) > 0.58;
+      const canFlip = !slot.swipedFlip && !isLimbHold && now - this.lastFlipMs > 680;
+      const verticalDominant = Math.abs(dy) > Math.abs(dx) * 1.38;
+
+      // Live interactive drag-to-roll preview: cat physically leans/rolls with your finger immediately!
+      if (canFlip && verticalDominant && Math.abs(dy) > 0.022) {
+        const pull = (Math.abs(dy) - 0.022) * 2.35;
+        this.liveRollPreview = clamp(pull, 0, 0.44);
+      } else if (!verticalDominant) {
+        this.liveRollPreview *= 0.75;
+      }
+
+      const enoughTravel = Math.abs(dy) > (pointerType === 'touch' ? 0.14 : 0.165);
+      const fastEnough = (elapsed < 440 && Math.abs(slot.hand.vy) > 0.54) || Math.abs(dy) > 0.24;
 
       if (canFlip && verticalDominant && enoughTravel && fastEnough) {
         slot.swipedFlip = true;
+        this.liveRollPreview = 0;
         this.lastFlipMs = now;
         this.flipHandTimer = 0.58;
         slot.hand.pressure = 0;
@@ -233,7 +249,7 @@ export class TouchAndTrackpadController {
           type: pose === 'back' ? 'flip_to_belly' : 'flip_to_back',
           x,
           y,
-          intensity: clamp(Math.abs(slot.hand.vy) * 0.7, 0.85, 1.35),
+          intensity: clamp(Math.abs(slot.hand.vy) * 0.75, 0.9, 1.4),
           timestamp: now,
         });
       }
@@ -269,10 +285,34 @@ export class TouchAndTrackpadController {
     }
   }
 
-  onPointerUp(pointerId: number, pointerType: string, rawX: number, rawY: number): void {
+  onPointerUp(pointerId: number, pointerType: string, rawX: number, rawY: number, pose?: CatPose): void {
     const { x, y } = this.applyTouchLift(rawX, rawY, pointerType);
     const slot = this.slots.get(pointerId);
     if (slot) {
+      // If user dragged cat >34% onto its side slowly and released, complete the flip; if partial tug, flop back playfully!
+      if (!slot.swipedFlip && this.liveRollPreview > 0.08 && pose) {
+        if (this.liveRollPreview >= 0.34 && performance.now() - this.lastFlipMs > 680) {
+          this.lastFlipMs = performance.now();
+          this.flipHandTimer = 0.55;
+          this.queuedEvents.push({
+            type: pose === 'back' ? 'flip_to_belly' : 'flip_to_back',
+            x,
+            y,
+            intensity: 0.95,
+            timestamp: this.lastFlipMs,
+          });
+        } else {
+          this.queuedEvents.push({
+            type: 'flip_cancel',
+            x,
+            y,
+            intensity: this.liveRollPreview,
+            timestamp: performance.now(),
+          });
+        }
+      }
+      this.liveRollPreview = 0;
+
       if (pointerType === 'mouse') {
         if (!this.hoverSlot) {
           this.hoverSlot = {

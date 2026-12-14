@@ -1,37 +1,35 @@
 import type { TrackedHand } from '../types';
 
-const GRID_N = 28;
+const GRID_X = 24;
+const GRID_Y = 36; // Higher vertical resolution for 2:3 full cashmere-sleeve forearm!
 
 /**
- * V3 Photorealistic Multi-Pose Articulated Human Hand + Full-Sleeve Forearm Reach + Fur Immersion:
- *  - Seamless 3-frame real photographic hand morph:
- *      1) `uTexPet`   (relaxed hovering open hand)
- *      2) `uTexPress` (3D downward-arched pressing/scritching fingers sinking into plush fur!)
- *      3) `uTexGrip`  (gently closed cupped grip holding paws & wrapping around the tail!)
- *    plus `uTexFlip`  (palm-up scooping hand during belly flip!)
- *  - `sleeveReach`: lower wrist/forearm dynamically connects smoothly off the bottom-right screen edge
- *    so there is NEVER a floating severed ghost wrist!
- *  - Biomechanical fur-friction fingertip slip-lag (`uSlip`) + cat-contour edge wrapping
- *  - 3D Step-Down Dual Cast Shadow (tight warm contact crease on the rounded 3D cat body vs
- *    wider soft drop shadow stepping down onto the lower flat linen blanket!)
- *  - Micro-fur rim tuft immersion along the outer 4px cushion of pressed fingertips!
+ * V5 Photorealistic 2:3 Full-Arm & Cozy Cashmere-Sleeve Hand Renderer:
+ *  - True 2:3 (`576x864`) proportions: top 2/3 is pure real-photographed hand & wrist;
+ *    bottom 1/3 is a soft, 3D-lit milk-tea cashmere ribbed knit sweater sleeve!
+ *  - Two-bone kink-free Wrist Hinge kinematics: wrist pivots naturally around an anatomical
+ *    hinge at `v = 0.56` with constant perpendicular sleeve thickness (ZERO rubber noodle stretch!)
+ *  - 3D Arm Elevation Shadow: tight warm contact AO under pressing fingertips, smoothly stepping
+ *    down onto the lower cloth AND drifting wider/softer along the rising sweater forearm!
+ *  - Micro-fur rim tuft overlap + warm coat-color bounce + subtle 26Hz purr tremor resonance!
  */
 const HAND_VERT = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec2 aUv; // [0..1] in hand sprite space
+layout(location = 0) in vec2 aUv; // [0..1] in 2:3 tall sprite space
 
 uniform vec2 uCenter;         // contact point in stage coords [0..1]
-uniform vec2 uSize;           // hand quad (width, height) in stage coords
-uniform float uAngle;         // wrist yaw in radians
+uniform vec2 uSize;           // 2:3 quad (width, height) in stage coords
+uniform float uAngle;         // hand/wrist yaw in radians
+uniform float uForearmAngle;  // damped forearm yaw toward elbow/shoulder
 uniform float uRollCos;       // 3D palm-flip foreshortening
 uniform float uIsPalmUp;      // 1 = palm-up flip pose
 uniform float uPressure;      // 0 = hovering, 1 = pressing into fur
-uniform float uGrip;          // 0 = petting/pressing, 1 = closed cupped paw/tail grip!
-uniform float uSpread;        // finger spread
+uniform float uGrip;          // 0 = petting, 1 = closed cupped paw/tail grip
+uniform float uSpread;        // finger fan spread
 uniform float uFingerCurl[5]; // per-finger flex/scritch curl
-uniform vec2 uSlip;           // fur-friction fingertip lag in stage space
-uniform float uContourWrap;   // 0..1 how close fingertips are to cat's rounded upper edge
+uniform vec2 uSlip;           // fur-friction fingertip lag
+uniform float uContourWrap;   // cat upper-edge contour wrap
 uniform float uShadowPass;    // 1 = cast shadow pass
 uniform float uAspect;
 
@@ -39,76 +37,78 @@ out vec2 vUv;
 out vec2 vStagePos;
 out float vFlexShade;
 out float vIsFingerPad;
+out float vArmElevation;
 
-float fingerWeight(vec2 p, vec2 base, vec2 tip, float width) {
-  vec2 ba = tip - base;
-  float len2 = max(dot(ba, ba), 1e-4);
-  float t = clamp(dot(p - base, ba) / len2, 0.0, 1.15);
-  float d = length(p - (base + ba * t));
-  return exp(-(d * d) / (width * width)) * smoothstep(0.02, 0.28, t);
+vec2 rotVec(vec2 v, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 
 void main() {
   vUv = aUv;
-  // Smooth broad biomechanical finger flex, spread & contour-cupping (never pinches or folds fingertips!)
-  float upperHand = smoothstep(0.58, 0.14, aUv.y);
-  float avgCurl = (uFingerCurl[1] + uFingerCurl[2] + uFingerCurl[3]) * 0.333 + uContourWrap * 0.30;
-  float flexCompress = avgCurl * 0.085 * (1.0 - uGrip) * upperHand;
-  float spreadScale = 1.0 + (uSpread - 0.46) * 0.14 * (1.0 - uGrip) * upperHand;
+
+  // In 2:3 tall texture, fingers occupy y in [0.09 .. 0.39], wrist hinge sits at y = 0.56, sweater sleeve is [0.60 .. 1.0]
+  float upperHand = smoothstep(0.39, 0.09, aUv.y);
+  float avgCurl = (uFingerCurl[1] + uFingerCurl[2] + uFingerCurl[3]) * 0.333 + uContourWrap * 0.28;
+  float flexCompress = avgCurl * 0.08 * (1.0 - uGrip) * upperHand;
+  float spreadScale = 1.0 + (uSpread - 0.46) * 0.13 * (1.0 - uGrip) * upperHand;
 
   vec2 p = aUv;
-  p.y = mix(p.y, 0.56 + (p.y - 0.56) * (1.0 - flexCompress), upperHand);
+  p.y = mix(p.y, 0.38 + (p.y - 0.38) * (1.0 - flexCompress), upperHand);
   p.x = 0.48 + (p.x - 0.48) * spreadScale;
 
-  float shade = (avgCurl * 0.16 + uContourWrap * 0.16) * upperHand;
-  float fingerPadMask = smoothstep(0.50, 0.16, aUv.y);
-
-  // Pivot anchor:
-  //  - When petting (uGrip=0): anchor around upper fingers/knuckles (0.44, 0.30) so fingertips touch the exact cursor!
-  //  - When gripping paw/tail (uGrip=1): anchor right inside the cupped thumb-index grip loop (0.41, 0.39)!
-  vec2 petAnchor = uIsPalmUp < 0.5 ? vec2(0.44, 0.30) : vec2(0.48, 0.36);
-  vec2 gripAnchor = vec2(0.41, 0.39);
+  // Anchors mapped to 2:3 texture space (2/3 of 1:1 Y)
+  vec2 petAnchor = uIsPalmUp < 0.5 ? vec2(0.44, 0.20) : vec2(0.48, 0.24);
+  vec2 gripAnchor = vec2(0.41, 0.26);
   vec2 anchor = mix(petAnchor, gripAnchor, uGrip);
 
-  vec2 local = p - anchor;
-  local.x *= uRollCos;
+  float depthScale = mix(1.045, 0.965, uPressure);
 
-  // Subtle physical press settling (hand moves closer to cat surface & settles slightly downward)
-  float depthScale = mix(1.05, 0.96, uPressure);
-  local *= depthScale;
+  // Anatomical wrist hinge center in 2:3 UV space
+  vec2 wristUv = uIsPalmUp < 0.5 ? vec2(0.58, 0.56) : vec2(0.51, 0.56);
 
-  vec2 stageOff = local * uSize;
-  vec2 physOff = vec2(stageOff.x * uAspect, stageOff.y);
-  float c = cos(uAngle), s = sin(uAngle);
-  vec2 rotOff = vec2(c * physOff.x - s * physOff.y, s * physOff.x + c * physOff.y);
-  vec2 finalStage = uCenter + vec2(rotOff.x / uAspect, rotOff.y);
+  // Transform hand portion (above wrist) around contact anchor by uAngle
+  vec2 handLocal = (p - anchor) * vec2(uRollCos, 1.0) * depthScale;
+  vec2 handPhys = vec2(handLocal.x * uSize.x * uAspect, handLocal.y * uSize.y);
+  vec2 handRot = rotVec(handPhys, uAngle);
+  vec2 posHand = uCenter + vec2(handRot.x / uAspect, handRot.y);
 
-  // Biomechanical fur-friction slip lag on distal fingers!
+  // Transform wrist hinge point to stage physical coords so forearm pivots around it with ZERO kink & ZERO width pinch!
+  vec2 wristLocal = (wristUv - anchor) * vec2(uRollCos, 1.0) * depthScale;
+  vec2 wristPhys = rotVec(vec2(wristLocal.x * uSize.x * uAspect, wristLocal.y * uSize.y), uAngle);
+
+  // Below wrist hinge (aUv.y > 0.52), smoothly bend bone orientation from uAngle -> uForearmAngle!
+  float armT = smoothstep(0.50, 0.72, aUv.y);
+  float sleeveEndT = smoothstep(0.62, 1.0, aUv.y);
+
+  vec2 fromWristUv = (p - wristUv) * depthScale;
+  // If reaching very high up on a tall portrait phone screen, gently lengthen ONLY along the longitudinal sleeve axis
+  // (ribbed knit stretches naturally along its ribs without thinning across!)
+  float estBottomY = uCenter.y + (wristPhys.y + 0.44 * uSize.y * cos(uForearmAngle));
+  float extraReach = max(0.0, 1.04 - estBottomY);
+  fromWristUv.y += sleeveEndT * extraReach / max(uSize.y, 0.2);
+
+  vec2 armDeltaPhys = rotVec(vec2(fromWristUv.x * uSize.x * uAspect, fromWristUv.y * uSize.y), uForearmAngle);
+  vec2 posArm = uCenter + vec2((wristPhys.x + armDeltaPhys.x) / uAspect, wristPhys.y + armDeltaPhys.y);
+
+  vec2 finalStage = mix(posHand, posArm, armT);
+
+  // Biomechanical fur-friction slip lag on distal fingers
+  float fingerPadMask = smoothstep(0.34, 0.10, aUv.y);
   finalStage += uSlip * fingerPadMask * (1.0 - uGrip * 0.6);
 
-  // === FULL-SLEEVE FOREARM REACH (sleeveReach — connects wrist seamlessly off bottom screen edge!) ===
-  float armT = smoothstep(0.74, 1.0, aUv.y);
-  if (armT > 0.001) {
-    // Natural right-arm elbow/shoulder exit point off the bottom edge of the screen
-    float exitCenterX = clamp(uCenter.x + 0.18, 0.32, 0.90);
-    float wristSpanX = (aUv.x - 0.64) * uSize.x * 1.08;
-    vec2 cuffTarget = vec2(exitCenterX + wristSpanX, max(finalStage.y, 1.05));
-    // Smooth cubic reach so forearm never kinks!
-    float reachBlend = armT * armT * (3.0 - 2.0 * armT);
-    finalStage = mix(finalStage, cuffTarget, reachBlend);
-  }
-
-  // Note: In shadow pass, we compute 3D height-stepped offset in fragment/vertex!
-  // Base tight contact offset in vertex; extra cloth step-down blur handled cleanly in fragment!
+  // Forearm rises gently in 3D from wrist (0) toward elbow (1), casting a progressively further & softer 3D shadow!
+  float armElev = smoothstep(0.48, 1.0, aUv.y);
   if (uShadowPass > 0.5) {
-    float hoverH = 1.0 - uPressure * 0.82;
-    finalStage.x += (0.004 + 0.022 * hoverH) / uAspect;
-    finalStage.y += 0.006 + 0.030 * hoverH;
+    float hoverH = (1.0 - uPressure * 0.84) + armElev * 0.85;
+    finalStage.x += (0.004 + 0.020 * hoverH) / uAspect;
+    finalStage.y += 0.006 + 0.028 * hoverH;
   }
 
   vStagePos = finalStage;
-  vFlexShade = clamp(shade, 0.0, 0.30);
+  vFlexShade = clamp((avgCurl * 0.15 + uContourWrap * 0.15) * upperHand, 0.0, 0.28);
   vIsFingerPad = fingerPadMask;
+  vArmElevation = armElev;
 
   gl_Position = vec4(finalStage.x * 2.0 - 1.0, 1.0 - finalStage.y * 2.0, 0.0, 1.0);
 }
@@ -121,19 +121,20 @@ in vec2 vUv;
 in vec2 vStagePos;
 in float vFlexShade;
 in float vIsFingerPad;
+in float vArmElevation;
 
 uniform sampler2D uTexPet;
 uniform sampler2D uTexPress;
 uniform sampler2D uTexGrip;
 uniform sampler2D uTexFlip;
-uniform sampler2D uFibreMap;   // Cat's fibre & pile mask (A = catPile 0..1)
-uniform sampler2D uCatTex;     // Underlying cat photo for real warm fur-bounce & micro-tuft immersion!
+uniform sampler2D uFibreMap;
+uniform sampler2D uCatTex;
 
 uniform float uHasPress;
 uniform float uHasGrip;
 uniform float uIsPalmUp;
-uniform float uPressBlend;     // 0 = relaxed open (uTexPet), 1 = arched pressing into fur (uTexPress)
-uniform float uGrip;           // 0 = petting, 1 = closed cupped grip (uTexGrip)
+uniform float uPressBlend;
+uniform float uGrip;
 uniform float uPressure;
 uniform float uShadowPass;
 uniform float uAspect;
@@ -166,56 +167,79 @@ vec2 stageToCatUv(vec2 st) {
   return vec2((st.x - 0.5) / sc + uCenterU, ((st.y - 0.5) / sy) * (uTexAspect / uAspect) + 0.5);
 }
 
+vec4 blendStraight(vec4 a, vec4 b, float t) {
+  float outA = mix(a.a, b.a, t);
+  if (outA < 1e-4) return vec4(0.0);
+  vec3 pm = mix(a.rgb * a.a, b.rgb * b.a, t);
+  return vec4(pm / outA, outA);
+}
+
+vec4 sampleHandLod0(sampler2D tex, vec2 uv) {
+  if (uv.y < 0.004 || uv.y > 0.999 || uv.x < 0.004 || uv.x > 0.996) return vec4(0.0);
+  return textureLod(tex, uv, 0.0);
+}
+
 vec4 sampleBlendedHand(vec2 uv) {
-  if (uv.x < 0.06 || uv.x > 0.94 || uv.y < 0.06) return vec4(0.0);
+  float borderMask = smoothstep(0.005, 0.03, uv.x) * smoothstep(0.995, 0.97, uv.x) * smoothstep(0.005, 0.03, uv.y);
   if (uIsPalmUp > 0.5) {
-    return texture(uTexFlip, uv);
+    return sampleHandLod0(uTexFlip, uv) * borderMask;
   }
 
-  vec4 cPet = texture(uTexPet, uv);
+  // Bidirectional fingertip UV correspondence (pet y_min=0.094, press y_min=0.163, grip y_min=0.186, knuckle pivot=0.37)
+  // Aligns fingertips 1-to-1 across EVERY intermediate blend value + premultiplied-safe RGB mixing (zero grey ghosting!)
+  float fingerZone = smoothstep(0.38, 0.08, uv.y);
+  float p = (uHasPress > 0.5) ? smoothstep(0.03, 0.97, uPressBlend) : 0.0;
+  float g = (uHasGrip > 0.5) ? smoothstep(0.03, 0.97, uGrip) : 0.0;
 
-  // Use uTexPress ONLY when actively scritching (uPressBlend) or passing through mid-grip,
-  // keeping normal smooth petting strokes 100% razor-sharp single-exposure uTexPet!
-  vec4 cBase = cPet;
-  if (uPressBlend > 0.02 && uHasPress > 0.5) {
-    vec4 cPress = texture(uTexPress, uv);
-    cBase = mix(cPet, cPress, smoothstep(0.05, 0.95, uPressBlend));
-  }
+  // Target fingertip span from pivot y=0.37: pet=0.276, press=0.207, grip=0.184
+  float baseSpan = mix(0.276, 0.207, p);
+  float targetSpan = mix(baseSpan, 0.184, g);
 
-  if (uGrip > 0.01 && uHasGrip > 0.5) {
-    vec4 cGrip = texture(uTexGrip, uv);
-    float g = smoothstep(0.05, 0.95, uGrip);
-    return mix(cBase, cGrip, g);
+  vec2 uvPet = uv;
+  uvPet.y = mix(uv.y, 0.37 + (uv.y - 0.37) * (0.276 / targetSpan), fingerZone);
+  vec4 cBase = sampleHandLod0(uTexPet, uvPet);
+
+  if (p > 0.01) {
+    vec2 uvPress = uv;
+    uvPress.y = mix(uv.y, 0.37 + (uv.y - 0.37) * (0.207 / targetSpan), fingerZone);
+    vec4 cPress = sampleHandLod0(uTexPress, uvPress);
+    cBase = blendStraight(cBase, cPress, p);
   }
-  return cBase;
+  if (g > 0.01) {
+    vec2 uvGrip = uv;
+    uvGrip.y = mix(uv.y, 0.37 + (uv.y - 0.37) * (0.184 / targetSpan), fingerZone);
+    vec4 cGrip = sampleHandLod0(uTexGrip, uvGrip);
+    cBase = blendStraight(cBase, cGrip, g);
+  }
+  return cBase * borderMask;
 }
 
 void main() {
-  if (vUv.x < 0.06 || vUv.x > 0.94 || vUv.y < 0.06) discard;
   vec2 catUv = clamp(stageToCatUv(vStagePos), vec2(0.002), vec2(0.998));
   vec4 catFibre = texture(uFibreMap, catUv);
-  float catPile = catFibre.a; // 0 = lower flat linen cloth, 0.4..1.0 = thick 3D plush cat fur!
+  float catPile = catFibre.a;
 
   if (uShadowPass > 0.5) {
-    // 3D height-aware shadow: tight warm contact occlusion on rounded 3D cat fur vs softer airy shadow on lower cloth!
-    float blur = mix(0.024, 0.0055, uPressure * (0.30 + 0.70 * catPile));
+    // 3D Elevation + Cat-Dome Shadow: tight & crisp under fingertips on cat, progressively softer along rising sweater arm!
+    float contactTightness = uPressure * (0.35 + 0.65 * catPile) * (1.0 - vArmElevation * 0.75);
+    float blur = mix(0.026, 0.005, contactTightness);
     float a = 0.0;
     a += sampleBlendedHand(vUv).a * 0.24;
     a += sampleBlendedHand(vUv + vec2( blur,  0.0)).a * 0.11;
-    a += sampleBlendedHand(vUv + vec2(-blur,  0.0)).a * 0.11;
-    a += sampleBlendedHand(vUv + vec2( 0.0,  blur)).a * 0.11;
-    a += sampleBlendedHand(vUv + vec2( 0.0, -blur)).a * 0.11;
-    a += sampleBlendedHand(vUv + vec2( blur,  blur) * 0.72).a * 0.08;
-    a += sampleBlendedHand(vUv + vec2(-blur,  blur) * 0.72).a * 0.08;
-    a += sampleBlendedHand(vUv + vec2( blur, -blur) * 0.72).a * 0.08;
-    a += sampleBlendedHand(vUv + vec2(-blur, -blur) * 0.72).a * 0.08;
+    a += sampleBlendedHand(vUv - vec2( blur,  0.0)).a * 0.11;
+    a += sampleBlendedHand(vUv + vec2( 0.0,  blur * 0.67)).a * 0.11;
+    a += sampleBlendedHand(vUv - vec2( 0.0,  blur * 0.67)).a * 0.11;
+    a += sampleBlendedHand(vUv + vec2( blur,  blur * 0.67) * 0.72).a * 0.08;
+    a += sampleBlendedHand(vUv + vec2(-blur,  blur * 0.67) * 0.72).a * 0.08;
+    a += sampleBlendedHand(vUv + vec2( blur, -blur * 0.67) * 0.72).a * 0.08;
+    a += sampleBlendedHand(vUv + vec2(-blur, -blur * 0.67) * 0.72).a * 0.08;
 
-    float strengthOnCat = mix(0.18, 0.40, uPressure);
-    float strengthOnCloth = mix(0.12, 0.20, uPressure);
+    float strengthOnCat = mix(0.18, 0.40, uPressure) * (1.0 - vArmElevation * 0.42);
+    float strengthOnCloth = mix(0.11, 0.18, uPressure) * (1.0 - vArmElevation * 0.25);
     float shadowAlpha = a * mix(strengthOnCloth, strengthOnCat, catPile);
     if (shadowAlpha < 0.004) discard;
 
-    vec3 shadowCol = mix(vec3(0.24, 0.18, 0.14), vec3(0.16, 0.10, 0.06), catPile);
+    vec3 shadowCol = mix(vec3(0.24, 0.18, 0.14), vec3(0.15, 0.09, 0.05), catPile);
     fragColor = vec4(shadowCol, shadowAlpha);
     return;
   }
@@ -226,30 +250,24 @@ void main() {
   vec3 col = tex.rgb;
   float alpha = tex.a;
 
-  // 1. Realistic knuckle/finger arch shading when pressing or curling over cat contour
-  col *= (1.0 - vFlexShade * 0.55);
+  col *= (1.0 - vFlexShade * 0.52);
 
-  // 2. TRUE FUR-TO-SKIN CONTACT IMMERSION!
-  // Sample the actual cat fur color right underneath this finger pixel!
+  // Fur-to-skin optical contact immersion (subsurface fur bounce + outer fingertip cushion fur wisps)
   vec3 furUnder = texture(uCatTex, catUv).rgb;
   float contactSink = uPressure * catPile * vIsFingerPad;
-
-  // Warm subsurface fur-color bounce onto pressed fingertips (orange glow on orange fur, creamy glow on white belly!)
   float rimFactor = smoothstep(0.98, 0.35, alpha);
-  col = mix(col, col * (0.62 + 0.48 * furUnder), contactSink * (0.18 + 0.32 * rimFactor));
+  col = mix(col, col * (0.64 + 0.46 * furUnder), contactSink * (0.16 + 0.30 * rimFactor));
+  col *= (1.0 - contactSink * rimFactor * 0.13);
 
-  // Soft contact crevice shading right along the sunken finger rim
-  col *= (1.0 - contactSink * rimFactor * 0.14);
-
-  // 3. MICRO-FUR RIM TUFT OVERLAP (ONLY on the outer 3-5px fingertip cushion boundary — NEVER on back of hand!)
   if (contactSink > 0.18 && alpha < 0.92) {
     vec2 lockDir = normalize((catFibre.gb * 2.0 - 1.0) + vec2(1e-4));
     vec2 perp = vec2(-lockDir.y, lockDir.x);
-    // Fine directional cat-hair wisps nibbling gently into the outer 4px rim of the sunken finger pad!
-    vec2 furCoord = vec2(dot(vStagePos * vec2(uAspect, 1.0), lockDir) * 95.0, dot(vStagePos * vec2(uAspect, 1.0), perp) * 420.0);
+    vec2 furCoord = vec2(
+      dot(vStagePos * vec2(uAspect, 1.0), lockDir) * 95.0,
+      dot(vStagePos * vec2(uAspect, 1.0), perp) * 420.0
+    );
     float wisps = vnoise(furCoord) * 0.65 + vnoise(furCoord * 2.1 + 7.3) * 0.35;
     float tuftMask = smoothstep(0.36, 0.82, wisps) * contactSink * smoothstep(0.92, 0.15, alpha);
-    // Blend actual underlying cat fur color wisps softly onto the very rim of the buried fingertip!
     col = mix(col, furUnder * 1.04, tuftMask * 0.68);
     alpha *= (1.0 - tuftMask * 0.48);
   }
@@ -301,7 +319,7 @@ export class PhotorealisticHandRenderer {
 
     for (const name of [
       'uTexPet', 'uTexPress', 'uTexGrip', 'uTexFlip', 'uFibreMap', 'uCatTex',
-      'uHasPress', 'uHasGrip', 'uCenter', 'uSize', 'uAngle', 'uRollCos',
+      'uHasPress', 'uHasGrip', 'uCenter', 'uSize', 'uAngle', 'uForearmAngle', 'uRollCos',
       'uIsPalmUp', 'uPressure', 'uPressBlend', 'uGrip', 'uSpread', 'uFingerCurl',
       'uSlip', 'uContourWrap', 'uShadowPass', 'uAspect', 'uTexAspect',
       'uSizeScale', 'uChonkScale', 'uMobileZoom', 'uCenterU',
@@ -310,15 +328,15 @@ export class PhotorealisticHandRenderer {
     }
 
     const verts: number[] = [];
-    for (let j = 0; j <= GRID_N; j++) {
-      for (let i = 0; i <= GRID_N; i++) {
-        verts.push(i / GRID_N, j / GRID_N);
+    for (let j = 0; j <= GRID_Y; j++) {
+      for (let i = 0; i <= GRID_X; i++) {
+        verts.push(i / GRID_X, j / GRID_Y);
       }
     }
     const indices: number[] = [];
-    const stride = GRID_N + 1;
-    for (let j = 0; j < GRID_N; j++) {
-      for (let i = 0; i < GRID_N; i++) {
+    const stride = GRID_X + 1;
+    for (let j = 0; j < GRID_Y; j++) {
+      for (let i = 0; i < GRID_X; i++) {
         const a = j * stride + i;
         const b = a + 1;
         const c = a + stride;
@@ -384,6 +402,8 @@ export class PhotorealisticHandRenderer {
     mobileZoom: number,
     centerU: number,
     timeSec: number,
+    purrLevel = 0,
+    breathPhase = 0,
   ): void {
     if (!this.petReady) return;
     const gl = this.gl;
@@ -422,24 +442,32 @@ export class PhotorealisticHandRenderer {
       const isPalmUp = facing < 0 && this.flipReady;
       const rollCos = Math.max(0.24, Math.min(1.0, Math.abs(facing) * 1.12));
 
-      const baseH = stageAspect < 1.0 ? 0.44 : 0.60;
-      const handW = baseH / Math.max(stageAspect, 0.55);
+      // 2:3 tall hand+sleeve asset: hand width matches 1:1 baseH, height is 1.5x taller!
+      const baseHandSpan = stageAspect < 1.0 ? 0.43 : 0.58;
+      const handW = baseHandSpan / Math.max(stageAspect, 0.55);
+      const handH = baseHandSpan * 1.5;
 
-      // Estimate cat upper-contour wrapping: when fingertips reach near upper side of cat (y < 0.44),
-      // fingers naturally curve & wrap over the rounded back/belly contour!
+      // Damped natural forearm angle anchored gently toward user's right elbow/shoulder!
+      const forearmAngle = hand.wristAngle * 0.36 + (hand.x - 0.58) * 0.22;
+
       const contourWrap = hand.pressure * Math.max(0, Math.min(1, (0.48 - hand.y) * 4.5));
-
-      // Arched scratching pose activates during scritching (wiggling fingers on chin/ears/belly)!
-      // Smooth petting keeps the graceful open fingers of hand-pet with natural bone flex & contour wrap!
       const scritchPulse = 0.5 + 0.5 * Math.sin(timeSec * 22.0);
       const pressBlend =
         hand.scritchEnergy > 0.32
           ? Math.min(1, (hand.scritchEnergy - 0.32) * 1.6 * (0.45 + 0.55 * scritchPulse))
           : 0;
 
-      gl.uniform2f(this.u.uCenter, hand.x, hand.y);
-      gl.uniform2f(this.u.uSize, handW, baseH);
+      // Tactile 26Hz purr micro-tremor transferred into your resting hand when the cat is purring!
+      const restingOnCat = hand.pressure > 0.35 && hand.speed < 0.32 ? 1.0 : 0.0;
+      const breathEnv = 0.55 + 0.45 * Math.sin(breathPhase);
+      const tremorAmp = restingOnCat * Math.max(0, purrLevel - 0.32) * breathEnv * 0.00095;
+      const tremorX = Math.sin(timeSec * 164.0) * tremorAmp;
+      const tremorY = Math.cos(timeSec * 164.0 * 1.03) * tremorAmp;
+
+      gl.uniform2f(this.u.uCenter, hand.x + tremorX, hand.y + tremorY);
+      gl.uniform2f(this.u.uSize, handW, handH);
       gl.uniform1f(this.u.uAngle, hand.wristAngle);
+      gl.uniform1f(this.u.uForearmAngle, forearmAngle);
       gl.uniform1f(this.u.uRollCos, rollCos);
       gl.uniform1f(this.u.uIsPalmUp, isPalmUp ? 1 : 0);
       gl.uniform1f(this.u.uPressure, hand.pressure);
@@ -450,11 +478,9 @@ export class PhotorealisticHandRenderer {
       gl.uniform2f(this.u.uSlip, hand.slipX, hand.slipY);
       gl.uniform1f(this.u.uContourWrap, contourWrap);
 
-      // Pass 1: 3D Step-Down Dual Cast Shadow
       gl.uniform1f(this.u.uShadowPass, 1.0);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
 
-      // Pass 2: Photorealistic Articulated Hand + Micro-Fur Rim Immersion
       gl.uniform1f(this.u.uShadowPass, 0.0);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
     }
