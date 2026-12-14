@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#ddd3c4" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>撸猫 · 上滑翻肚皮</title>
+  <meta name="description" content="点开直接撸这只橘白小猫：顺毛、逆毛立毛、上滑翻肚皮踩奶、搓下腹抱手踹脚、拍屁股翘尾巴！" />
+  <meta property="og:title" content="快来撸这只橘白小猫 🐾（上滑可以翻肚皮！）" />
+  <meta property="og:description" content="手机点开就能摸！轻划顺毛、逆毛炸毛、上滑翻肚皮揉白肚子、点小粉鼻头~" />
+  <meta property="og:image" content="https://qiancyrus.github.io/pet-the-cat/cats/demo-belly.jpg" />
+  <link rel="icon" href="./cats/avatar.jpg" />
+  <script type="module" crossorigin src="./assets/index-Bv4sZMVY.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BisYPj0v.css">
+</head>
+<body>
+  <main id="stage" role="application" aria-label="抚摸猫咪全屏舞台">
+    <canvas id="scene"></canvas>
+    <canvas id="overlay"></canvas>
+
+    <!-- Minimal floating top-right controls (2 ultra-discreet icons, never blocking the cat) -->
+    <div class="corner-tools">
+      <button id="sound-btn" class="corner-btn" type="button" role="switch" aria-checked="false" aria-label="呼噜与抚摸音效" title="声音">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor"/>
+          <path class="wave-on" d="M16.2 8.7a4.8 4.8 0 0 1 0 6.6M18.8 6.2a8.2 8.2 0 0 1 0 11.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path class="wave-off" d="M16.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button id="guide-btn" class="corner-btn" type="button" aria-label="玩法提示" aria-expanded="false" title="玩法">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M9.8 9.4a2.3 2.3 0 1 1 3.4 2c-.7.4-1.2.9-1.2 1.7v.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          <circle cx="12" cy="16.8" r="1.05" fill="currentColor"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Subtle ephemeral reaction pill (appears gently only when a special trigger fires) -->
+    <div id="trigger-toast" class="trigger-toast" aria-live="polite"></div>
+
+    <!-- First-visit delicate whisper at bottom (vanishes immediately on first touch!) -->
+    <div id="whisper" class="whisper">
+      <span class="whisper-arrow">↑</span>
+      <span>划动撸毛 · 上滑把猫猫翻过来</span>
+    </div>
+
+    <!-- Clean minimalist gesture sheet (hidden until '?' is tapped) -->
+    <div id="guide-sheet" class="guide-sheet" hidden>
+      <div class="guide-card">
+        <div class="guide-head">
+          <strong>怎么撸这只猫 🐾</strong>
+          <button id="guide-close" class="close-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+        <ul class="guide-list">
+          <li><span>↑ 向上快滑 / 触控板双指上滑</span><b>把猫猫翻肚皮 ↔ 翻回</b></li>
+          <li><span>→ 顺毛 / ← 逆毛划动</span><b>丝滑压毛 / 立毛分缝</b></li>
+          <li><span>🐾 按住前爪 / 抓后脚丫</span><b>握手捏爪 / 拽久了会缩脚!</b></li>
+          <li><span>🎀 按住尾巴往外拉</span><b>手握尾巴弹性拉长回弹</b></li>
+          <li><span>🫧 慢揉白肚皮 / 快搓下腹</span><b>闭眼踩奶 / 抱手踹脚!</b></li>
+          <li><span>🥁 轻拍屁股 / 🐽 点鼻头</span><b>翘屁股拍拍 & Boop 鼻头</b></li>
+        </ul>
+      </div>
+    </div>
+  </main>
+
+</body>
+</html>
